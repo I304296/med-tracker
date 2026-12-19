@@ -18,7 +18,7 @@ const FIREBASE_CONFIG = {
 //   4. Copy the full "Key pair" string
 //   5. Replace "YOUR_VAPID_KEY" below with that string
 // ─────────────────────────────────────────────────────────────────────────
-window.FIREBASE_VAPID_KEY = "BM_h9frMepGbHkXmQ3FD69WVJ3Zlfvc0H9vvUS6aT0-FanGCwHLmFwOVREPnUF38ybhZBhwtoV4VYjIxBPZdVAE";
+window.FIREBASE_VAPID_KEY = "__VAPID_KEY_PLACEHOLDER__";
 
 // Do not edit below this line
 window.FIREBASE_CONFIG = FIREBASE_CONFIG;
