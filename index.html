@@ -1101,19 +1101,17 @@ html, body {
 <script src="app.js"></script>
 
 <script>
-// iOS install prompt
+// iOS install prompt — show whenever in Safari (not standalone), ignore dismissed flag
 (function() {
   const isIOS = /iPhone|iPad/i.test(navigator.userAgent);
   const isStandalone = window.navigator.standalone === true;
-  const dismissed = localStorage.getItem('ios-prompt-dismissed');
-  if (isIOS && !isStandalone && !dismissed) {
+  if (isIOS && !isStandalone) {
     const prompt = document.getElementById('ios-install-prompt');
     if (prompt) prompt.style.display = 'flex';
   }
   const btn = document.getElementById('ios-prompt-dismiss');
   if (btn) {
     btn.addEventListener('click', function() {
-      localStorage.setItem('ios-prompt-dismissed', '1');
       const prompt = document.getElementById('ios-install-prompt');
       if (prompt) prompt.style.display = 'none';
     });
