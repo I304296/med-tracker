@@ -1,26 +1,15 @@
-// firebase-config.js
-// ─────────────────────────────────────────────────────────────
-// SETUP INSTRUCTIONS (takes ~3 minutes):
-//
-// 1. Go to https://console.firebase.google.com
-// 2. Click "Add project" → give it a name → continue
-// 3. In the project, click the </> (Web) icon to add a Web App
-// 4. Register the app → copy the firebaseConfig values below
-// 5. In Firebase console: Firestore Database → Create database
-//    → Start in test mode → choose your region → Done
-//
-// Then replace every "YOUR_..." value below with your real values.
-// ─────────────────────────────────────────────────────────────
+// Firebase configuration for med-tracker
+// Project: med-tracker-a7886
 
 const FIREBASE_CONFIG = {
-  apiKey:            "YOUR_API_KEY",
-  authDomain:        "YOUR_PROJECT.firebaseapp.com",
-  projectId:         "YOUR_PROJECT_ID",
-  storageBucket:     "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId:             "YOUR_APP_ID"
+  apiKey: "AIzaSyDWrCw3haJ8MV5Z6hP0JFhURCAkddmxQP8",
+  authDomain: "med-tracker-a7886.firebaseapp.com",
+  projectId: "med-tracker-a7886",
+  storageBucket: "med-tracker-a7886.firebasestorage.app",
+  messagingSenderId: "611243717565",
+  appId: "1:611243717565:web:f8bb18bf455834221b58d4"
 };
 
-// ── Do not edit below this line ──────────────────────────────
-window.FIREBASE_CONFIG  = FIREBASE_CONFIG;
-window.FIREBASE_ENABLED = !FIREBASE_CONFIG.apiKey.includes("YOUR_");
+// Do not edit below this line
+window.FIREBASE_CONFIG = FIREBASE_CONFIG;
+window.FIREBASE_ENABLED = true;
