@@ -579,27 +579,46 @@ const Notifs = {
 
   async init() {
     if (!('Notification' in window)) return;
-    if (Notification.permission === 'granted') {
-      this.permission = 'granted';
-    } else if (Notification.permission !== 'denied') {
-      const result = await Notification.requestPermission();
-      this.permission = result;
-    } else {
-      this.permission = 'denied';
-    }
+    this.permission = Notification.permission;
     this.updatePermissionBanner();
-    await this.registerSW();
-    await this.registerFCM();
-    setInterval(() => this.check(), 60000);
-    this.check();
+    if (this.permission === 'granted') {
+      await this.registerSW();
+      await this.registerFCM();
+      setInterval(() => this.check(), 60000);
+      this.check();
+    }
+  },
+
+  // Called only on explicit user tap — required by browsers for permission prompt
+  async requestAndEnable() {
+    if (!('Notification' in window)) return;
+    const result = await Notification.requestPermission();
+    this.permission = result;
+    this.updatePermissionBanner();
+    if (result === 'granted') {
+      await this.registerSW();
+      await this.registerFCM();
+      setInterval(() => this.check(), 60000);
+      this.check();
+      UI.showToast('✓ Notifications enabled');
+    } else {
+      UI.showToast('⚠ Notifications blocked — enable in browser settings');
+    }
   },
 
   updatePermissionBanner() {
     const el = document.getElementById('notif-banner');
     if (!el) return;
-    el.style.display = this.permission === 'granted' ? 'none' : 'flex';
-    if (this.permission === 'denied') {
-      el.textContent = '🔕 Notifications blocked. Enable in browser settings for dose reminders.';
+    if (this.permission === 'granted') {
+      el.style.display = 'none';
+    } else if (this.permission === 'denied') {
+      el.style.display = 'flex';
+      el.querySelector('#notif-banner-text').textContent = '🔕 Notifications blocked — enable in browser Settings then reload.';
+      const btn = el.querySelector('#notif-allow-btn');
+      if (btn) btn.style.display = 'none';
+    } else {
+      // 'default' — not yet asked
+      el.style.display = 'flex';
     }
   },
 
@@ -770,9 +789,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const syncBtn = document.getElementById('sync-btn');
   if (syncBtn) syncBtn.addEventListener('click', () => Firebase.syncAll());
 
-  // Bind notification permission request button
+  // Bind notification permission request button — must be user gesture
   const notifBtn = document.getElementById('notif-allow-btn');
-  if (notifBtn) notifBtn.addEventListener('click', () => Notifs.init());
+  if (notifBtn) notifBtn.addEventListener('click', () => Notifs.requestAndEnable());
 
   // Show FCM banner if VAPID key is configured, and wire up button
   const fcmBanner = document.getElementById('fcm-banner');
