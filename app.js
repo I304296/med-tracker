@@ -1,0 +1,742 @@
+// ═══════════════════════════════════════════════════════════════
+// MedTracker — app.js
+// Sections: Config → Storage → Schedule → UI → Notifications → Firebase
+// ═══════════════════════════════════════════════════════════════
+
+// ── 1. CONFIG ────────────────────────────────────────────────
+const DEFAULT_MEDS = [
+  { id:'tylenol',   name:'acetaMINophen', brand:'Tylenol',    dosage:'325 mg',  quantity:'2 tablets', form:'tablet',  intervalHours:8, maxDailyDoses:4, indication:'mild pain',    color:'#58A6FF', firstDoseTime:'09:30' },
+  { id:'ibuprofen', name:'ibuprofen',     brand:'Ibuprofen',  dosage:'600 mg',  quantity:'1 tablet',  form:'tablet',  intervalHours:6, maxDailyDoses:4, indication:'mild pain',    color:'#F97316', firstDoseTime:'08:00' },
+  { id:'colace',    name:'docusate sodium',brand:'Colace',    dosage:'100 mg',  quantity:'1 capsule', form:'capsule', intervalHours:8, maxDailyDoses:3, indication:'constipation', color:'#3FB950', firstDoseTime:'08:00' },
+  { id:'tramadol',  name:'traMADol',      brand:'Ultram',     dosage:'50 mg',   quantity:'1 tablet',  form:'tablet',  intervalHours:6, maxDailyDoses:4, indication:'severe pain',  color:'#A855F7', firstDoseTime:'08:00' }
+];
+
+const NOTIF_COOLDOWN_MS = 20 * 60 * 1000; // 20 min between repeat alerts
+const NOTIF_ADVANCE_MIN = 15;             // alert 15 min before dose
+
+// ── 2. STORAGE ───────────────────────────────────────────────
+const Storage = {
+  getMeds() {
+    try { return JSON.parse(localStorage.getItem('meds')) || DEFAULT_MEDS; }
+    catch { return DEFAULT_MEDS; }
+  },
+  saveMeds(meds) { localStorage.setItem('meds', JSON.stringify(meds)); },
+
+  getHistory() {
+    try { return JSON.parse(localStorage.getItem('doseHistory')) || []; }
+    catch { return []; }
+  },
+  saveHistory(h) { localStorage.setItem('doseHistory', JSON.stringify(h)); },
+
+  addDose(record) {
+    const h = this.getHistory();
+    h.push(record);
+    this.saveHistory(h);
+  },
+
+  getLastSync() { return localStorage.getItem('lastSync') || null; },
+  setLastSync(ts) { localStorage.setItem('lastSync', ts); },
+
+  // Notification sent log: { key: timestamp }
+  getNotifLog() {
+    try { return JSON.parse(localStorage.getItem('notifLog')) || {}; }
+    catch { return {}; }
+  },
+  saveNotifLog(log) { localStorage.setItem('notifLog', JSON.stringify(log)); }
+};
+
+// ── 3. SCHEDULE ──────────────────────────────────────────────
+const Schedule = {
+  // Parse "HH:MM" into a Date object for today
+  timeToDate(hhmm) {
+    const [h, m] = hhmm.split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d;
+  },
+
+  // Build today's dose slots for one medication
+  getDoseSlots(med) {
+    const slots = [];
+    const first = this.timeToDate(med.firstDoseTime);
+    const history = Storage.getHistory();
+    const todayStr = this.todayStr();
+
+    for (let i = 0; i < med.maxDailyDoses; i++) {
+      const scheduled = new Date(first.getTime() + i * med.intervalHours * 3600000);
+      const nextDose  = new Date(scheduled.getTime() + med.intervalHours * 3600000);
+      const now       = new Date();
+
+      // Check if past midnight
+      const isNextDay = scheduled.getDate() !== new Date().getDate() ||
+                        scheduled.getMonth() !== new Date().getMonth();
+
+      // Check if taken
+      const taken = history.find(r =>
+        r.medId === med.id &&
+        r.date  === todayStr &&
+        r.doseNumber === i + 1
+      );
+
+      let status;
+      if (isNextDay) {
+        status = 'nextday';
+      } else if (taken) {
+        status = 'taken';
+      } else if (now >= scheduled && now < nextDose) {
+        status = 'due';
+      } else if (now >= nextDose) {
+        status = 'overdue';
+      } else {
+        status = 'upcoming';
+      }
+
+      slots.push({
+        med,
+        doseNumber: i + 1,
+        scheduledTime: scheduled,
+        nextDoseTime: nextDose,
+        status,
+        takenAt: taken ? taken.takenAt : null,
+        isNextDay
+      });
+    }
+    return slots;
+  },
+
+  todayStr() {
+    return new Date().toISOString().slice(0, 10);
+  },
+
+  // All slots for all meds, sorted by scheduled time
+  getAllSlots() {
+    const meds = Storage.getMeds();
+    return meds.flatMap(m => this.getDoseSlots(m))
+               .sort((a, b) => a.scheduledTime - b.scheduledTime);
+  },
+
+  // Next untaken dose (not nextday)
+  getNextDue() {
+    return this.getAllSlots().find(s => s.status === 'upcoming' || s.status === 'due');
+  },
+
+  formatTime(date) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  },
+
+  formatCountdown(ms) {
+    if (ms <= 0) return 'Now';
+    const totalMin = Math.floor(ms / 60000);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+};
+
+// ── 4. UI ────────────────────────────────────────────────────
+const UI = {
+  currentTab: 'home',
+  editingMedId: null,
+
+  init() {
+    this.bindNav();
+    this.renderAll();
+    this.startClock();
+    this.showTab('home');
+    this.checkSyncBanner();
+  },
+
+  bindNav() {
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.showTab(btn.dataset.tab));
+    });
+  },
+
+  showTab(tab) {
+    this.currentTab = tab;
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`panel-${tab}`).classList.add('active');
+    document.querySelector(`.nav-btn[data-tab="${tab}"]`).classList.add('active');
+    this.renderAll();
+  },
+
+  renderAll() {
+    this.renderHome();
+    this.renderHistory();
+    this.renderMeds();
+  },
+
+  // ── HOME ──────────────────────────────────────────────────
+  renderHome() {
+    this.renderCountdown();
+    const container = document.getElementById('schedule-list');
+    const slots = Schedule.getAllSlots();
+    if (!slots.length) {
+      container.innerHTML = '<p class="empty">No medications scheduled.</p>';
+      return;
+    }
+
+    // Group by med
+    const byMed = {};
+    slots.forEach(s => {
+      if (!byMed[s.med.id]) byMed[s.med.id] = [];
+      byMed[s.med.id].push(s);
+    });
+
+    container.innerHTML = Object.values(byMed).map(medSlots => {
+      const med = medSlots[0].med;
+      return `
+        <div class="med-group" id="group-${med.id}">
+          <div class="med-group-header" style="border-left:3px solid ${med.color}">
+            <span class="med-name">${med.name}</span>
+            <span class="med-brand">${med.brand}</span>
+            <span class="med-meta">${med.dosage} · ${med.quantity}</span>
+          </div>
+          ${medSlots.map(s => this.renderSlot(s)).join('')}
+        </div>`;
+    }).join('');
+
+    // Bind confirm buttons
+    container.querySelectorAll('.confirm-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const { medId, doseNum, scheduled } = btn.dataset;
+        this.showConfirmModal(medId, parseInt(doseNum), scheduled);
+      });
+    });
+  },
+
+  renderSlot(s) {
+    const timeStr = Schedule.formatTime(s.scheduledTime);
+    const statusMap = {
+      taken:    { label: '✓ Taken',    cls: 'badge-taken' },
+      due:      { label: '🔔 Due Now', cls: 'badge-due' },
+      upcoming: { label: '🕐 Upcoming', cls: 'badge-upcoming' },
+      overdue:  { label: '⚠ Overdue',  cls: 'badge-overdue' },
+      nextday:  { label: 'Next Day',   cls: 'badge-nextday' }
+    };
+    const { label, cls } = statusMap[s.status];
+    const isDue = s.status === 'due' || s.status === 'overdue';
+
+    const takenLine = s.takenAt
+      ? `<div class="taken-time">Taken at ${new Date(s.takenAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</div>`
+      : '';
+
+    const confirmBtn = isDue
+      ? `<button class="confirm-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
+           CONFIRM TAKEN
+         </button>`
+      : '';
+
+    return `
+      <div class="dose-slot ${isDue ? 'slot-due' : ''} ${s.status === 'taken' ? 'slot-taken' : ''} ${s.isNextDay ? 'slot-nextday' : ''}"
+           id="slot-${s.med.id}-${s.doseNumber}">
+        <div class="slot-row">
+          <span class="slot-time">${timeStr}</span>
+          <span class="slot-dose">Dose ${s.doseNumber}</span>
+          <span class="badge ${cls}">${label}</span>
+        </div>
+        ${takenLine}
+        ${confirmBtn}
+      </div>`;
+  },
+
+  renderCountdown() {
+    const el = document.getElementById('countdown');
+    const next = Schedule.getNextDue();
+    if (!next) {
+      el.textContent = 'All doses complete for today ✓';
+      return;
+    }
+    const now = new Date();
+    if (next.status === 'due') {
+      el.innerHTML = `<span class="cd-label">Due now:</span> <strong>${next.med.brand}</strong> ${next.med.dosage}`;
+    } else {
+      const ms = next.scheduledTime - now;
+      el.innerHTML = `<span class="cd-label">Next dose in</span> <strong>${Schedule.formatCountdown(ms)}</strong> — ${next.med.brand} ${next.med.dosage}`;
+    }
+  },
+
+  startClock() {
+    const update = () => {
+      const now = new Date();
+      const el = document.getElementById('live-clock');
+      if (el) el.textContent = now.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const de = document.getElementById('live-date');
+      if (de) de.textContent = now.toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'});
+    };
+    update();
+    setInterval(() => { update(); this.renderCountdown(); }, 1000);
+  },
+
+  // ── CONFIRM MODAL ─────────────────────────────────────────
+  showConfirmModal(medId, doseNum, scheduledISO) {
+    const med = Storage.getMeds().find(m => m.id === medId);
+    if (!med) return;
+    const now = new Date();
+    // Format current time as HH:MM for the time input default value
+    const pad = n => String(n).padStart(2, '0');
+    const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal">
+        <div class="modal-med-color" style="background:${med.color}"></div>
+        <h3>Confirm Medication</h3>
+        <div class="modal-detail">
+          <div class="modal-name">${med.name}</div>
+          <div class="modal-brand">${med.brand}</div>
+          <div class="modal-dose">${med.dosage} · ${med.quantity}</div>
+        </div>
+        <div class="modal-time-edit">
+          <label for="modal-time-input">Time taken</label>
+          <input type="time" id="modal-time-input" value="${defaultTime}" />
+          <div class="modal-time-hint">Pre-filled with current time — edit if needed</div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-cancel" id="modal-cancel">Cancel</button>
+          <button class="btn-confirm" id="modal-confirm">✓ Confirm Taken</button>
+        </div>
+      </div>`;
+
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('visible'));
+
+    overlay.querySelector('#modal-cancel').addEventListener('click', () => {
+      overlay.classList.remove('visible');
+      setTimeout(() => overlay.remove(), 250);
+    });
+
+    overlay.querySelector('#modal-confirm').addEventListener('click', () => {
+      // Parse the (possibly edited) time input back into a Date for today
+      const timeVal = overlay.querySelector('#modal-time-input').value; // "HH:MM"
+      let takenAt;
+      if (timeVal) {
+        const [h, m] = timeVal.split(':').map(Number);
+        takenAt = new Date();
+        takenAt.setHours(h, m, 0, 0);
+      } else {
+        takenAt = new Date(); // fallback to now if input somehow empty
+      }
+      overlay.classList.remove('visible');
+      setTimeout(() => overlay.remove(), 250);
+      this.recordDose(med, doseNum, new Date(scheduledISO), takenAt);
+    });
+
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) overlay.querySelector('#modal-cancel').click();
+    });
+  },
+
+  recordDose(med, doseNum, scheduledTime, takenAt) {
+    const record = {
+      id:            `${med.id}-${Schedule.todayStr()}-${doseNum}-${Date.now()}`,
+      medId:         med.id,
+      medName:       med.name,
+      medBrand:      med.brand,
+      dosage:        med.dosage,
+      quantity:      med.quantity,
+      doseNumber:    doseNum,
+      scheduledTime: scheduledTime.toISOString(),
+      takenAt:       takenAt.toISOString(),
+      date:          Schedule.todayStr()
+    };
+
+    Storage.addDose(record);
+    this.flashCard(med.id, doseNum);
+    this.renderAll();
+    this.showToast(`✓ ${med.brand} recorded at ${takenAt.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`);
+    Firebase.pushDose(record);
+  },
+
+  flashCard(medId, doseNum) {
+    const el = document.getElementById(`slot-${medId}-${doseNum}`);
+    if (!el) return;
+    el.classList.add('flash-green');
+    setTimeout(() => el.classList.remove('flash-green'), 1000);
+  },
+
+  // ── TOAST ─────────────────────────────────────────────────
+  showToast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('visible'));
+    setTimeout(() => {
+      t.classList.remove('visible');
+      setTimeout(() => t.remove(), 300);
+    }, 3000);
+  },
+
+  // ── HISTORY ──────────────────────────────────────────────
+  renderHistory() {
+    const container = document.getElementById('history-list');
+    const filter    = document.getElementById('history-filter');
+    const lastSync  = Storage.getLastSync();
+    document.getElementById('last-sync').textContent = lastSync
+      ? `Last sync: ${new Date(lastSync).toLocaleString()}`
+      : 'Never synced';
+
+    // Populate filter dropdown
+    const meds = Storage.getMeds();
+    if (filter) {
+      const current = filter.value;
+      filter.innerHTML = '<option value="">All medications</option>' +
+        meds.map(m => `<option value="${m.id}" ${m.id===current?'selected':''}>${m.brand}</option>`).join('');
+      if (!filter._bound) {
+        filter.addEventListener('change', () => this.renderHistory());
+        filter._bound = true;
+      }
+    }
+
+    let history = [...Storage.getHistory()].sort((a,b) => new Date(b.takenAt) - new Date(a.takenAt));
+    if (filter && filter.value) history = history.filter(r => r.medId === filter.value);
+
+    if (!history.length) {
+      container.innerHTML = '<p class="empty">No doses recorded yet.</p>';
+      return;
+    }
+
+    // Group by date
+    const byDate = {};
+    history.forEach(r => {
+      const d = r.date || r.takenAt.slice(0,10);
+      if (!byDate[d]) byDate[d] = [];
+      byDate[d].push(r);
+    });
+
+    container.innerHTML = Object.entries(byDate).map(([date, records]) => {
+      const label = date === Schedule.todayStr() ? 'Today' :
+                    date === new Date(Date.now()-86400000).toISOString().slice(0,10) ? 'Yesterday' :
+                    new Date(date).toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'});
+      return `
+        <div class="history-group">
+          <div class="history-date">${label}</div>
+          ${records.map(r => {
+            const sched  = new Date(r.scheduledTime);
+            const taken  = new Date(r.takenAt);
+            const diffMs = taken - sched;
+            const diffMin = Math.round(diffMs / 60000);
+            const diffStr = diffMin === 0 ? 'on time'
+              : diffMin > 0 ? `${diffMin} min late`
+              : `${Math.abs(diffMin)} min early`;
+            const med = meds.find(m => m.id === r.medId);
+            const color = med ? med.color : '#8B949E';
+            return `
+              <div class="history-entry" style="border-left:3px solid ${color}">
+                <div class="he-row">
+                  <span class="he-name">${r.medBrand || r.medName}</span>
+                  <span class="he-dosage">${r.dosage}</span>
+                </div>
+                <div class="he-row he-times">
+                  <span>Scheduled: ${sched.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>
+                  <span>Taken: ${taken.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>
+                  <span class="he-diff ${diffMin > 30 ? 'diff-late' : diffMin < -5 ? 'diff-early' : 'diff-ok'}">${diffStr}</span>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }).join('');
+  },
+
+  // ── MEDICATIONS TAB ───────────────────────────────────────
+  renderMeds() {
+    const meds = Storage.getMeds();
+    const list = document.getElementById('med-list');
+    list.innerHTML = meds.map(m => `
+      <div class="med-card" style="border-left:3px solid ${m.color}">
+        <div class="mc-top">
+          <div>
+            <span class="mc-name">${m.name}</span>
+            <span class="mc-brand">${m.brand}</span>
+          </div>
+          <div class="mc-actions">
+            <button class="icon-btn edit-btn" data-id="${m.id}" title="Edit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            </button>
+            <button class="icon-btn delete-btn" data-id="${m.id}" title="Delete">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="mc-meta">
+          <span>${m.dosage} · ${m.quantity}</span>
+          <span>Every ${m.intervalHours}h · max ${m.maxDailyDoses}/day</span>
+          <span>First dose: ${m.firstDoseTime}</span>
+        </div>
+        <div class="mc-indication">For: ${m.indication}</div>
+      </div>`).join('');
+
+    list.querySelectorAll('.edit-btn').forEach(btn =>
+      btn.addEventListener('click', () => this.openMedForm(btn.dataset.id)));
+    list.querySelectorAll('.delete-btn').forEach(btn =>
+      btn.addEventListener('click', () => this.deleteMed(btn.dataset.id)));
+
+    // Bind Add button
+    const addBtn = document.getElementById('add-med-btn');
+    if (addBtn && !addBtn._bound) {
+      addBtn.addEventListener('click', () => this.openMedForm(null));
+      addBtn._bound = true;
+    }
+  },
+
+  openMedForm(medId) {
+    this.editingMedId = medId;
+    const med = medId ? Storage.getMeds().find(m => m.id === medId) : null;
+    const title = med ? 'Edit Medication' : 'Add Medication';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal modal-form">
+        <h3>${title}</h3>
+        <form id="med-form">
+          <label>Med Name<input name="name" value="${med?.name||''}" required placeholder="e.g. ibuprofen"/></label>
+          <label>Brand Name<input name="brand" value="${med?.brand||''}" placeholder="e.g. Advil"/></label>
+          <label>Dosage<input name="dosage" value="${med?.dosage||''}" required placeholder="e.g. 600 mg"/></label>
+          <label>Quantity per dose<input name="quantity" value="${med?.quantity||''}" required placeholder="e.g. 1 tablet"/></label>
+          <label>Form
+            <select name="form">
+              <option value="tablet"  ${med?.form==='tablet' ?'selected':''}>Tablet</option>
+              <option value="capsule" ${med?.form==='capsule'?'selected':''}>Capsule</option>
+              <option value="liquid"  ${med?.form==='liquid' ?'selected':''}>Liquid</option>
+            </select>
+          </label>
+          <label>Interval (hours)<input name="intervalHours" type="number" min="1" max="24" value="${med?.intervalHours||8}" required/></label>
+          <label>Max doses per day<input name="maxDailyDoses" type="number" min="1" max="12" value="${med?.maxDailyDoses||3}" required/></label>
+          <label>Indication<input name="indication" value="${med?.indication||''}" placeholder="e.g. mild pain"/></label>
+          <label>Accent colour<input name="color" type="color" value="${med?.color||'#58A6FF'}"/></label>
+          <label>First dose time today<input name="firstDoseTime" type="time" value="${med?.firstDoseTime||'08:00'}" required/></label>
+          <div class="form-actions">
+            <button type="button" class="btn-cancel" id="form-cancel">Cancel</button>
+            <button type="submit" class="btn-confirm">Save</button>
+          </div>
+        </form>
+      </div>`;
+
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('visible'));
+
+    overlay.querySelector('#form-cancel').addEventListener('click', () => {
+      overlay.classList.remove('visible');
+      setTimeout(() => overlay.remove(), 250);
+    });
+
+    overlay.querySelector('#med-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const updated = {
+        id:            med?.id || fd.get('name').toLowerCase().replace(/\s+/g,'-') + '-' + Date.now(),
+        name:          fd.get('name'),
+        brand:         fd.get('brand') || fd.get('name'),
+        dosage:        fd.get('dosage'),
+        quantity:      fd.get('quantity'),
+        form:          fd.get('form'),
+        intervalHours: parseFloat(fd.get('intervalHours')),
+        maxDailyDoses: parseInt(fd.get('maxDailyDoses')),
+        indication:    fd.get('indication'),
+        color:         fd.get('color'),
+        firstDoseTime: fd.get('firstDoseTime')
+      };
+      const meds = Storage.getMeds();
+      const idx = meds.findIndex(m => m.id === updated.id);
+      if (idx >= 0) meds[idx] = updated; else meds.push(updated);
+      Storage.saveMeds(meds);
+      overlay.classList.remove('visible');
+      setTimeout(() => overlay.remove(), 250);
+      this.renderAll();
+      this.showToast(`✓ ${updated.brand} saved`);
+    });
+  },
+
+  deleteMed(medId) {
+    const med = Storage.getMeds().find(m => m.id === medId);
+    if (!med) return;
+    if (!confirm(`Delete ${med.brand} from your medication list?`)) return;
+    const meds = Storage.getMeds().filter(m => m.id !== medId);
+    Storage.saveMeds(meds);
+    this.renderAll();
+    this.showToast(`${med.brand} removed`);
+  },
+
+  checkSyncBanner() {
+    const banner = document.getElementById('sync-banner');
+    if (!banner) return;
+    if (window.FIREBASE_ENABLED) {
+      banner.style.display = 'none';
+    } else {
+      banner.style.display = 'flex';
+    }
+  }
+};
+
+// ── 5. NOTIFICATIONS ─────────────────────────────────────────
+const Notifs = {
+  permission: 'default',
+
+  async init() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'granted') {
+      this.permission = 'granted';
+    } else if (Notification.permission !== 'denied') {
+      const result = await Notification.requestPermission();
+      this.permission = result;
+    } else {
+      this.permission = 'denied';
+    }
+    this.updatePermissionBanner();
+    this.registerSW();
+    setInterval(() => this.check(), 60000);
+    this.check();
+  },
+
+  updatePermissionBanner() {
+    const el = document.getElementById('notif-banner');
+    if (!el) return;
+    el.style.display = this.permission === 'granted' ? 'none' : 'flex';
+    if (this.permission === 'denied') {
+      el.textContent = '🔕 Notifications blocked. Enable in browser settings for dose reminders.';
+    }
+  },
+
+  async registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      await navigator.serviceWorker.register('./sw.js');
+    } catch(e) { /* silent — notifications still work via Notification API */ }
+  },
+
+  check() {
+    if (this.permission !== 'granted') return;
+    const slots = Schedule.getAllSlots();
+    const now   = new Date();
+    const log   = Storage.getNotifLog();
+
+    slots.forEach(s => {
+      if (s.status === 'taken' || s.isNextDay) return;
+
+      const msUntil = s.scheduledTime - now;
+      const advanceMs = NOTIF_ADVANCE_MIN * 60000;
+
+      // 15-min warning
+      if (msUntil > 0 && msUntil <= advanceMs) {
+        const key = `pre-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
+        if (!log[key] || now - new Date(log[key]) > NOTIF_COOLDOWN_MS) {
+          this.send(
+            `⏰ ${s.med.brand} in ${Math.ceil(msUntil/60000)} min`,
+            `${s.med.dosage} · ${s.med.quantity} — for ${s.med.indication}`,
+            key, log
+          );
+        }
+      }
+
+      // Due now
+      if (s.status === 'due') {
+        const key = `due-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
+        if (!log[key] || now - new Date(log[key]) > NOTIF_COOLDOWN_MS) {
+          this.send(
+            `🔔 Take ${s.med.brand} now`,
+            `Dose ${s.doseNumber}: ${s.med.dosage} · ${s.med.quantity}`,
+            key, log
+          );
+        }
+      }
+
+      // Overdue (once)
+      if (s.status === 'overdue') {
+        const key = `ovr-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
+        if (!log[key]) {
+          this.send(
+            `⚠ Missed: ${s.med.brand}`,
+            `Dose ${s.doseNumber} was due at ${Schedule.formatTime(s.scheduledTime)}`,
+            key, log
+          );
+        }
+      }
+    });
+
+    Storage.saveNotifLog(log);
+  },
+
+  send(title, body, key, log) {
+    new Notification(title, { body, icon: '', tag: key, requireInteraction: false });
+    log[key] = new Date().toISOString();
+    // Also show in-app toast for visibility
+    UI.showToast(`${title}: ${body}`);
+  }
+};
+
+// ── 6. FIREBASE SYNC ─────────────────────────────────────────
+const Firebase = {
+  db: null,
+
+  init() {
+    if (!window.FIREBASE_ENABLED) return;
+    try {
+      firebase.initializeApp(window.FIREBASE_CONFIG);
+      this.db = firebase.firestore();
+      this.pull();
+    } catch(e) { console.warn('Firebase init failed:', e); }
+  },
+
+  async push(record) {
+    if (!this.db) return;
+    try {
+      await this.db.collection('doseHistory').doc(record.id).set(record);
+      Storage.setLastSync(new Date().toISOString());
+      UI.renderHistory();
+    } catch(e) { console.warn('Firebase push failed:', e); }
+  },
+
+  pushDose(record) { this.push(record); },
+
+  async pull() {
+    if (!this.db) return;
+    try {
+      const snap = await this.db.collection('doseHistory').get();
+      const remote = snap.docs.map(d => d.data());
+      const local  = Storage.getHistory();
+      const localIds = new Set(local.map(r => r.id));
+      let added = 0;
+      remote.forEach(r => { if (r.id && !localIds.has(r.id)) { local.push(r); added++; } });
+      if (added > 0) Storage.saveHistory(local);
+      Storage.setLastSync(new Date().toISOString());
+      UI.renderHistory();
+    } catch(e) { console.warn('Firebase pull failed:', e); }
+  },
+
+  async syncAll() {
+    if (!this.db) {
+      UI.showToast('⚠ Firebase not configured');
+      return;
+    }
+    UI.showToast('☁ Syncing…');
+    await this.pull();
+    const history = Storage.getHistory();
+    for (const r of history) {
+      try { await this.db.collection('doseHistory').doc(r.id).set(r); }
+      catch(e) { /* silent */ }
+    }
+    Storage.setLastSync(new Date().toISOString());
+    UI.showToast('✓ Sync complete');
+    UI.renderHistory();
+  }
+};
+
+// ── BOOT ─────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  // Bind sync button
+  const syncBtn = document.getElementById('sync-btn');
+  if (syncBtn) syncBtn.addEventListener('click', () => Firebase.syncAll());
+
+  // Bind notification permission request button
+  const notifBtn = document.getElementById('notif-allow-btn');
+  if (notifBtn) notifBtn.addEventListener('click', () => Notifs.init());
+
+  UI.init();
+  Notifs.init();
+  Firebase.init();
+});
