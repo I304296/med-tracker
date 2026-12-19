@@ -6,6 +6,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>MedTracker</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>">
+<link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -652,6 +654,10 @@ html, body {
     🔕 Enable notifications for dose reminders.
     <button id="notif-allow-btn" class="banner-link">Allow →</button>
   </div>
+  <div id="fcm-banner" class="banner" style="display:none; background:#0d1f1a; border-bottom:1px solid #1a4a30; color:#3FB950;">
+    🔔 Enable background push alerts (works when app is closed).
+    <button id="fcm-enable-btn" class="banner-link" style="color:#3FB950;">Enable →</button>
+  </div>
 
   <!-- ── Home tab ── -->
   <div id="panel-home" class="tab-panel active">
@@ -707,6 +713,7 @@ html, body {
 <!-- Firebase SDKs (loaded but only activated if config is set) -->
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-messaging-compat.js"></script>
 
 <script src="firebase-config.js"></script>
 <script src="app.js"></script>

@@ -10,6 +10,16 @@ const FIREBASE_CONFIG = {
   appId: "1:611243717565:web:f8bb18bf455834221b58d4"
 };
 
+// ── VAPID Key for Web Push Notifications ──────────────────────────────────
+// HOW TO GET YOUR VAPID KEY:
+//   1. Go to https://console.firebase.google.com/project/med-tracker-a7886/settings/cloudmessaging
+//   2. Scroll to "Web Push certificates"
+//   3. Click "Generate key pair" (if none exists)
+//   4. Copy the full "Key pair" string
+//   5. Replace "YOUR_VAPID_KEY" below with that string
+// ─────────────────────────────────────────────────────────────────────────
+window.FIREBASE_VAPID_KEY = "YOUR_VAPID_KEY";
+
 // Do not edit below this line
 window.FIREBASE_CONFIG = FIREBASE_CONFIG;
 window.FIREBASE_ENABLED = true;

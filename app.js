@@ -588,7 +588,8 @@ const Notifs = {
       this.permission = 'denied';
     }
     this.updatePermissionBanner();
-    this.registerSW();
+    await this.registerSW();
+    await this.registerFCM();
     setInterval(() => this.check(), 60000);
     this.check();
   },
@@ -605,8 +606,28 @@ const Notifs = {
   async registerSW() {
     if (!('serviceWorker' in navigator)) return;
     try {
-      await navigator.serviceWorker.register('./sw.js');
-    } catch(e) { /* silent — notifications still work via Notification API */ }
+      this.swReg = await navigator.serviceWorker.register('./sw.js');
+    } catch(e) { console.warn('SW registration failed:', e); }
+  },
+
+  async registerFCM() {
+    if (!window.FIREBASE_ENABLED) return;
+    if (!window.FIREBASE_VAPID_KEY || window.FIREBASE_VAPID_KEY.includes('YOUR_')) return;
+    try {
+      const messaging = firebase.messaging();
+      const token = await messaging.getToken({ vapidKey: window.FIREBASE_VAPID_KEY });
+      if (token) {
+        localStorage.setItem('fcmToken', token);
+        if (Firebase.db) {
+          await Firebase.db.collection('fcmTokens').doc('patient').set({
+            token,
+            updatedAt: new Date().toISOString(),
+            userAgent: navigator.userAgent
+          });
+        }
+        UI.showToast('✓ Push notifications enabled for this device');
+      }
+    } catch(e) { console.warn('FCM registration failed:', e); }
   },
 
   check() {
@@ -661,11 +682,28 @@ const Notifs = {
     Storage.saveNotifLog(log);
   },
 
-  send(title, body, key, log) {
-    new Notification(title, { body, icon: '', tag: key, requireInteraction: false });
+  async send(title, body, key, log) {
     log[key] = new Date().toISOString();
-    // Also show in-app toast for visibility
-    UI.showToast(`${title}: ${body}`);
+    UI.showToast(`${title}`);
+    try {
+      const swReg = this.swReg || (await navigator.serviceWorker?.ready.catch(() => null));
+      if (swReg) {
+        swReg.showNotification(title, {
+          body,
+          icon: '',
+          badge: '',
+          tag: key,
+          requireInteraction: true,
+          vibrate: [300, 100, 300],
+          data: { url: 'https://i304296.github.io/med-tracker/' }
+        });
+      } else {
+        new Notification(title, { body, tag: key });
+      }
+    } catch(e) {
+      // Final fallback
+      try { new Notification(title, { body, tag: key }); } catch {}
+    }
   }
 };
 
@@ -735,6 +773,22 @@ document.addEventListener('DOMContentLoaded', () => {
   // Bind notification permission request button
   const notifBtn = document.getElementById('notif-allow-btn');
   if (notifBtn) notifBtn.addEventListener('click', () => Notifs.init());
+
+  // Show FCM banner if VAPID key is configured, and wire up button
+  const fcmBanner = document.getElementById('fcm-banner');
+  const fcmBtn    = document.getElementById('fcm-enable-btn');
+  if (fcmBanner && window.FIREBASE_VAPID_KEY && !window.FIREBASE_VAPID_KEY.includes('YOUR_')) {
+    // Only show if not already registered
+    if (!localStorage.getItem('fcmToken')) {
+      fcmBanner.style.display = 'flex';
+    }
+  }
+  if (fcmBtn) {
+    fcmBtn.addEventListener('click', async () => {
+      fcmBanner.style.display = 'none';
+      await Notifs.registerFCM();
+    });
+  }
 
   UI.init();
   Notifs.init();
