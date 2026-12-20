@@ -844,12 +844,22 @@ const Firebase = {
   async pull() {
     if (!this.db) return;
     try {
+      // Check if history was cleared — ignore records older than clearedAt
+      const metaDoc = await this.db.collection('meta').doc('history').get();
+      const clearedAt = metaDoc.exists ? (metaDoc.data().clearedAt || null) : null;
+
       const snap = await this.db.collection('doseHistory').get();
       const remote = snap.docs.map(d => d.data());
       const local  = Storage.getHistory();
       const localIds = new Set(local.map(r => r.id));
       let added = 0;
-      remote.forEach(r => { if (r.id && !localIds.has(r.id)) { local.push(r); added++; } });
+      remote.forEach(r => {
+        if (!r.id || localIds.has(r.id)) return;
+        // Skip records that predate the last clear
+        if (clearedAt && r.takenAt && r.takenAt <= clearedAt) return;
+        local.push(r);
+        added++;
+      });
       if (added > 0) Storage.saveHistory(local);
       Storage.setLastSync(new Date().toISOString());
       UI.renderHistory();
@@ -862,34 +872,45 @@ const Firebase = {
       return;
     }
     UI.showToast('☁ Syncing…');
-    await this.pull();
+    // Push local records to Firestore first, then pull any new ones from other devices
     const history = Storage.getHistory();
     for (const r of history) {
       try { await this.db.collection('doseHistory').doc(r.id).set(r); }
       catch(e) { /* silent */ }
     }
+    await this.pull();
     Storage.setLastSync(new Date().toISOString());
     UI.showToast('✓ Sync complete');
     UI.renderHistory();
   },
 
   async clearAll() {
-    // Wipe localStorage first so pull() doesn't restore deleted records
+    // 1. Wipe localStorage immediately
     Storage.saveHistory([]);
     localStorage.removeItem('dbVersion');
     UI.renderAll();
-    // Then delete every document in Firestore doseHistory collection
+
     if (!this.db) {
-      UI.showToast('History cleared (local only — Firebase not configured)');
+      UI.showToast('History cleared (local only)');
       return;
     }
+
     try {
       UI.showToast('🗑 Clearing cloud history…');
+
+      // 2. Write clearedAt tombstone FIRST — pull() will respect this timestamp
+      const clearedAt = new Date().toISOString();
+      await this.db.collection('meta').doc('history').set({ clearedAt });
+
+      // 3. Delete all doseHistory documents
       const snap = await this.db.collection('doseHistory').get();
-      const batch = this.db.batch();
-      snap.docs.forEach(doc => batch.delete(doc.ref));
-      await batch.commit();
-      Storage.setLastSync(new Date().toISOString());
+      if (!snap.empty) {
+        const batch = this.db.batch();
+        snap.docs.forEach(doc => batch.delete(doc.ref));
+        await batch.commit();
+      }
+
+      Storage.setLastSync(clearedAt);
       UI.showToast('✓ History cleared from device and cloud');
     } catch(e) {
       console.warn('Firebase clear failed:', e);
