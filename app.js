@@ -871,6 +871,30 @@ const Firebase = {
     Storage.setLastSync(new Date().toISOString());
     UI.showToast('✓ Sync complete');
     UI.renderHistory();
+  },
+
+  async clearAll() {
+    // Wipe localStorage first so pull() doesn't restore deleted records
+    Storage.saveHistory([]);
+    localStorage.removeItem('dbVersion');
+    UI.renderAll();
+    // Then delete every document in Firestore doseHistory collection
+    if (!this.db) {
+      UI.showToast('History cleared (local only — Firebase not configured)');
+      return;
+    }
+    try {
+      UI.showToast('🗑 Clearing cloud history…');
+      const snap = await this.db.collection('doseHistory').get();
+      const batch = this.db.batch();
+      snap.docs.forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+      Storage.setLastSync(new Date().toISOString());
+      UI.showToast('✓ History cleared from device and cloud');
+    } catch(e) {
+      console.warn('Firebase clear failed:', e);
+      UI.showToast('✓ Local history cleared (cloud sync failed)');
+    }
   }
 };
 
@@ -883,11 +907,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Bind clear history button
   const clearBtn = document.getElementById('clear-history-btn');
   if (clearBtn) clearBtn.addEventListener('click', () => {
-    if (!confirm('Clear all dose history? This cannot be undone.')) return;
-    Storage.saveHistory([]);
-    localStorage.removeItem('dbVersion'); // allow re-migration if needed
-    UI.renderAll();
-    UI.showToast('History cleared');
+    if (!confirm('Clear all dose history from this device and cloud? This cannot be undone.')) return;
+    Firebase.clearAll();
   });
 
   // Bind notification permission request button — must be user gesture
