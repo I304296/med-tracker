@@ -5,10 +5,9 @@
 
 // ── 1. CONFIG ────────────────────────────────────────────────
 const DEFAULT_MEDS = [
-  { id:'tylenol',   name:'acetaMINophen', brand:'Tylenol',    dosage:'325 mg',  quantity:'2 tablets', form:'tablet',  intervalHours:8, maxDailyDoses:4, indication:'mild pain',    color:'#58A6FF', firstDoseTime:'09:30' },
-  { id:'ibuprofen', name:'ibuprofen',     brand:'Ibuprofen',  dosage:'600 mg',  quantity:'1 tablet',  form:'tablet',  intervalHours:6, maxDailyDoses:4, indication:'mild pain',    color:'#F97316', firstDoseTime:'08:00' },
-  { id:'colace',    name:'docusate sodium',brand:'Colace',    dosage:'100 mg',  quantity:'1 capsule', form:'capsule', intervalHours:8, maxDailyDoses:3, indication:'constipation', color:'#3FB950', firstDoseTime:'08:00' },
-  { id:'tramadol',  name:'traMADol',      brand:'Ultram',     dosage:'50 mg',   quantity:'1 tablet',  form:'tablet',  intervalHours:6, maxDailyDoses:4, indication:'severe pain',  color:'#A855F7', firstDoseTime:'08:00' }
+  { id:'tylenol',   name:'acetaMINophen',  brand:'Tylenol',   dosage:'325 mg',  quantity:'2 tablets', form:'tablet',  intervalHours:8, maxDailyDoses:3, indication:'mild pain',    color:'#58A6FF', firstDoseTime:'07:00', doseTimes:['07:00','15:00','23:00'] },
+  { id:'ibuprofen', name:'ibuprofen',      brand:'Ibuprofen', dosage:'600 mg',  quantity:'1 tablet',  form:'tablet',  intervalHours:6, maxDailyDoses:3, indication:'mild pain',    color:'#F97316', firstDoseTime:'10:00', doseTimes:['10:00','16:00','22:00'] },
+  { id:'colace',    name:'docusate sodium',brand:'Colace',    dosage:'100 mg',  quantity:'1 capsule', form:'capsule', intervalHours:8, maxDailyDoses:3, indication:'constipation', color:'#3FB950', firstDoseTime:'10:00', doseTimes:['10:00','16:00','22:00'] }
 ];
 
 const NOTIF_COOLDOWN_MS = 20 * 60 * 1000; // 20 min between repeat alerts
@@ -17,7 +16,27 @@ const NOTIF_ADVANCE_MIN = 15;             // alert 15 min before dose
 // ── 2. STORAGE ───────────────────────────────────────────────
 const Storage = {
   getMeds() {
-    try { return JSON.parse(localStorage.getItem('meds')) || DEFAULT_MEDS; }
+    try {
+      const stored = JSON.parse(localStorage.getItem('meds'));
+      if (!stored) return DEFAULT_MEDS;
+      // If stored list still has tramadol (old defaults), reset to new defaults
+      if (stored.some(m => m.id === 'tramadol')) {
+        this.saveMeds(DEFAULT_MEDS);
+        return DEFAULT_MEDS;
+      }
+      // Back-fill doseTimes onto stored meds that predate this field
+      return stored.map(m => {
+        if (!m.doseTimes) {
+          const times = Array.from({ length: m.maxDailyDoses }, (_, i) => {
+            const [h, min] = m.firstDoseTime.split(':').map(Number);
+            const totalMin = h * 60 + min + i * m.intervalHours * 60;
+            return `${String(Math.floor(totalMin/60)%24).padStart(2,'0')}:${String(totalMin%60).padStart(2,'0')}`;
+          });
+          return { ...m, doseTimes: times };
+        }
+        return m;
+      });
+    }
     catch { return DEFAULT_MEDS; }
   },
   saveMeds(meds) { localStorage.setItem('meds', JSON.stringify(meds)); },
@@ -58,34 +77,46 @@ const Schedule = {
   // Build today's dose slots for one medication
   getDoseSlots(med) {
     const slots = [];
-    const first = this.timeToDate(med.firstDoseTime);
-    const history = Storage.getHistory();
+    const history  = Storage.getHistory();
     const todayStr = this.todayStr();
+    const now      = new Date();
 
-    for (let i = 0; i < med.maxDailyDoses; i++) {
-      const scheduled = new Date(first.getTime() + i * med.intervalHours * 3600000);
-      const nextDose  = new Date(scheduled.getTime() + med.intervalHours * 3600000);
-      const now       = new Date();
+    // Use explicit doseTimes array when available, otherwise derive from firstDoseTime + intervalHours
+    const times = med.doseTimes ||
+      Array.from({ length: med.maxDailyDoses }, (_, i) => {
+        const d = this.timeToDate(med.firstDoseTime);
+        d.setMinutes(d.getMinutes() + i * med.intervalHours * 60);
+        return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+      });
 
-      // Check if past midnight
-      const isNextDay = scheduled.getDate() !== new Date().getDate() ||
-                        scheduled.getMonth() !== new Date().getMonth();
+    times.forEach((hhmm, i) => {
+      const [h, m] = hhmm.split(':').map(Number);
+      const scheduled = new Date();
+      scheduled.setHours(h, m, 0, 0);
 
-      // Check if taken
+      // Due window ends at the next dose time (or midnight for the last dose)
+      let windowEnd;
+      if (i + 1 < times.length) {
+        const [nh, nm] = times[i + 1].split(':').map(Number);
+        windowEnd = new Date();
+        windowEnd.setHours(nh, nm, 0, 0);
+      } else {
+        windowEnd = new Date();
+        windowEnd.setHours(23, 59, 59, 999); // end of today
+      }
+
       const taken = history.find(r =>
-        r.medId === med.id &&
-        r.date  === todayStr &&
+        r.medId      === med.id &&
+        r.date       === todayStr &&
         r.doseNumber === i + 1
       );
 
       let status;
-      if (isNextDay) {
-        status = 'nextday';
-      } else if (taken) {
+      if (taken) {
         status = 'taken';
-      } else if (now >= scheduled && now < nextDose) {
+      } else if (now >= scheduled && now < windowEnd) {
         status = 'due';
-      } else if (now >= nextDose) {
+      } else if (now >= windowEnd) {
         status = 'overdue';
       } else {
         status = 'upcoming';
@@ -93,14 +124,15 @@ const Schedule = {
 
       slots.push({
         med,
-        doseNumber: i + 1,
+        doseNumber:    i + 1,
         scheduledTime: scheduled,
-        nextDoseTime: nextDose,
+        nextDoseTime:  windowEnd,
         status,
-        takenAt: taken ? taken.takenAt : null,
-        isNextDay
+        takenAt:       taken ? taken.takenAt : null,
+        isNextDay:     false
       });
-    }
+    });
+
     return slots;
   },
 
