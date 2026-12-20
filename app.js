@@ -158,9 +158,12 @@ const Schedule = {
                .sort((a, b) => a.scheduledTime - b.scheduledTime);
   },
 
-  // Next untaken dose (not nextday)
+  // Next untaken dose — recalculates fresh from current time
   getNextDue() {
-    return this.getAllSlots().find(s => s.status === 'upcoming' || s.status === 'due');
+    const now = new Date();
+    return this.getAllSlots()
+      .filter(s => s.status !== 'taken' && s.status !== 'skipped' && s.status !== 'overdue')
+      .find(s => s.scheduledTime >= now || s.status === 'due');
   },
 
   formatTime(date) {
@@ -309,17 +312,20 @@ const UI = {
 
   renderCountdown() {
     const el = document.getElementById('countdown');
-    const next = Schedule.getNextDue();
     const todayLabel = Schedule.todayStr();
+    const now = new Date();
+    const next = Schedule.getNextDue();
+
     if (!next) {
       el.innerHTML = `All doses complete for today ✓ <small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
       return;
     }
-    const now = new Date();
-    if (next.status === 'due') {
+
+    const ms = next.scheduledTime - now;
+
+    if (next.status === 'due' || ms <= 0) {
       el.innerHTML = `<span class="cd-label">Due now:</span> <strong>${next.med.brand}</strong> ${next.med.dosage}<small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
     } else {
-      const ms = next.scheduledTime - now;
       el.innerHTML = `<span class="cd-label">Next dose in</span> <strong>${Schedule.formatCountdown(ms)}</strong> — ${next.med.brand} ${next.med.dosage}<small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
     }
   },
