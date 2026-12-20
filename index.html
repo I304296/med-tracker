@@ -49,6 +49,151 @@ html, body {
   overflow-x: hidden;
 }
 
+/* ── Auth & Onboarding screens ──────────────────────────── */
+#auth-screen,
+#onboarding-screen {
+  display: none;
+  min-height: 100vh;
+  background: var(--bg);
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  font-family: 'Nunito', sans-serif;
+}
+
+.auth-card {
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.10);
+  padding: 36px 28px 32px;
+  width: 100%;
+  max-width: 400px;
+}
+
+.auth-logo {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.auth-logo-emoji {
+  font-size: 3rem;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.auth-logo-title {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--accent);
+  letter-spacing: -0.02em;
+}
+
+.auth-logo-sub {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.auth-heading {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--fg);
+  margin-bottom: 20px;
+  text-align: center;
+}
+
+.auth-field {
+  margin-bottom: 14px;
+}
+
+.auth-field label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.auth-field input,
+.auth-field select {
+  display: block;
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  background: var(--surface2);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  color: var(--fg);
+  font-size: 0.95rem;
+  font-family: 'Nunito', sans-serif;
+  font-weight: 600;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  -webkit-appearance: none;
+}
+
+.auth-field input:focus,
+.auth-field select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(59,130,246,0.12);
+  background: var(--surface);
+}
+
+.auth-btn {
+  display: block;
+  width: 100%;
+  height: 52px;
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 800;
+  font-family: 'Nunito', sans-serif;
+  cursor: pointer;
+  margin-top: 20px;
+  box-shadow: 0 2px 10px rgba(59,130,246,0.30);
+  transition: opacity 0.15s;
+}
+
+.auth-btn:active, .auth-btn:disabled { opacity: 0.75; }
+
+.auth-toggle {
+  text-align: center;
+  margin-top: 18px;
+  font-size: 0.88rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.auth-toggle a {
+  color: var(--accent);
+  font-weight: 800;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.auth-error {
+  min-height: 20px;
+  font-size: 0.82rem;
+  color: var(--red);
+  font-weight: 700;
+  text-align: center;
+  margin-top: 10px;
+}
+
+.ob-subtext {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+  margin-bottom: 22px;
+  line-height: 1.5;
+}
+
 /* ── Layout ─────────────────────────────────────────────── */
 #app {
   max-width: 480px;
@@ -89,6 +234,17 @@ html, body {
 
 .app-title-emoji {
   font-size: 1.4rem;
+}
+
+.app-title-block { display: flex; flex-direction: column; }
+
+#patient-subtitle {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-weight: 700;
+  display: none;
+  margin-top: 1px;
+  letter-spacing: 0;
 }
 
 .header-time-block {
@@ -184,7 +340,6 @@ html, body {
   margin-top: 4px;
 }
 
-/* Legacy banner fallback styles (hidden by default, shown if JS needs them) */
 #sync-banner {
   display: none;
   align-items: center;
@@ -938,6 +1093,40 @@ html, body {
 .delete-btn:hover { color: var(--red); border-color: var(--red); }
 .edit-btn:hover   { color: var(--accent); border-color: var(--accent); }
 
+/* ── Sign out section ────────────────────────────────────── */
+.signout-section {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1.5px solid var(--border);
+}
+
+#patient-info-display {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 14px;
+  text-align: center;
+  letter-spacing: 0.01em;
+}
+
+#signout-btn {
+  display: block;
+  width: 100%;
+  height: 48px;
+  background: transparent;
+  border: 1.5px solid var(--red);
+  color: var(--red);
+  border-radius: 10px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-family: 'Nunito', sans-serif;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+#signout-btn:hover { background: var(--red-light); }
+#signout-btn:active { opacity: 0.8; }
+
 /* ── Empty state ─────────────────────────────────────────── */
 .empty {
   text-align: center;
@@ -1028,14 +1217,105 @@ html, body {
 </style>
 </head>
 <body>
-<div id="app">
+
+<!-- ── Auth screen ── -->
+<div id="auth-screen" style="display:none">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <span class="auth-logo-emoji">💊</span>
+      <div class="auth-logo-title">MedTracker</div>
+      <div class="auth-logo-sub">Medication reminders for your loved one</div>
+    </div>
+
+    <!-- Sign In panel -->
+    <div id="signin-panel">
+      <div class="auth-heading">Sign In</div>
+      <form id="signin-form">
+        <div class="auth-field">
+          <label for="signin-email">Email</label>
+          <input type="email" id="signin-email" placeholder="you@example.com" autocomplete="email" required />
+        </div>
+        <div class="auth-field">
+          <label for="signin-password">Password</label>
+          <input type="password" id="signin-password" placeholder="••••••••" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="auth-btn" id="signin-btn">Sign In</button>
+        <div class="auth-error"></div>
+      </form>
+      <div class="auth-toggle">
+        Don't have an account? <a id="goto-signup">Create one</a>
+      </div>
+    </div>
+
+    <!-- Sign Up panel -->
+    <div id="signup-panel" style="display:none">
+      <div class="auth-heading">Create Account</div>
+      <form id="signup-form">
+        <div class="auth-field">
+          <label for="signup-email">Email</label>
+          <input type="email" id="signup-email" placeholder="you@example.com" autocomplete="email" required />
+        </div>
+        <div class="auth-field">
+          <label for="signup-password">Password</label>
+          <input type="password" id="signup-password" placeholder="At least 6 characters" autocomplete="new-password" required />
+        </div>
+        <div class="auth-field">
+          <label for="signup-confirm">Confirm Password</label>
+          <input type="password" id="signup-confirm" placeholder="Repeat password" autocomplete="new-password" required />
+        </div>
+        <button type="submit" class="auth-btn" id="signup-btn">Create Account</button>
+        <div class="auth-error"></div>
+      </form>
+      <div class="auth-toggle">
+        Already have an account? <a id="goto-signin">Sign in</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Onboarding screen ── -->
+<div id="onboarding-screen" style="display:none">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <span class="auth-logo-emoji">👤</span>
+      <div class="auth-logo-title">Patient Details</div>
+    </div>
+    <p class="ob-subtext">This helps personalize reminders.<br>No sensitive medical data is stored.</p>
+    <form id="onboarding-form">
+      <div class="auth-field">
+        <label for="ob-name">Patient Full Name</label>
+        <input type="text" id="ob-name" placeholder="e.g. Jane Smith" required />
+      </div>
+      <div class="auth-field">
+        <label for="ob-dob">Date of Birth</label>
+        <input type="date" id="ob-dob" />
+      </div>
+      <div class="auth-field">
+        <label for="ob-sex">Sex</label>
+        <select id="ob-sex">
+          <option value="">Prefer not to say</option>
+          <option value="Male">Male</option>
+          <option value="Female">Female</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <button type="submit" class="auth-btn" id="ob-btn">Save &amp; Continue</button>
+      <div class="auth-error" id="ob-error"></div>
+    </form>
+  </div>
+</div>
+
+<div id="app" style="display:none">
 
   <!-- ── Top header ── -->
   <header class="top-header">
     <div class="header-row">
       <span class="app-title">
         <span class="app-title-emoji">💊</span>
-        MedTracker
+        <span class="app-title-block">
+          MedTracker
+          <span id="patient-subtitle"></span>
+        </span>
       </span>
       <div class="header-time-block">
         <div id="live-clock"></div>
@@ -1096,6 +1376,10 @@ html, body {
       <button id="add-med-btn">+ Add Medication</button>
     </div>
     <div id="med-list"></div>
+    <div class="signout-section">
+      <div id="patient-info-display"></div>
+      <button id="signout-btn">Sign Out</button>
+    </div>
   </div>
 
   <!-- ── Bottom navigation ── -->
@@ -1131,8 +1415,9 @@ html, body {
 
 </div>
 
-<!-- Firebase SDKs (loaded but only activated if config is set) -->
+<!-- Firebase SDKs -->
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-messaging-compat.js"></script>
 
@@ -1140,7 +1425,7 @@ html, body {
 <script src="app.js"></script>
 
 <script>
-// iOS install prompt — show whenever in Safari (not standalone), ignore dismissed flag
+// iOS install prompt — show whenever in Safari (not standalone)
 (function() {
   const isIOS = /iPhone|iPad/i.test(navigator.userAgent);
   const isStandalone = window.navigator.standalone === true;

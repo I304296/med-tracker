@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════
 // MedTracker — app.js
-// Sections: Config → Storage → Schedule → UI → Notifications → Firebase
+// Sections: Config → Storage → Schedule → UI → Notifications → Firebase → Auth → Boot
 // ═══════════════════════════════════════════════════════════════
 
 // ── 1. CONFIG ────────────────────────────────────────────────
@@ -10,34 +10,36 @@ const DEFAULT_MEDS = [
   { id:'colace',    name:'docusate sodium',brand:'Colace',    dosage:'100 mg',  quantity:'1 capsule', form:'capsule', intervalHours:8, maxDailyDoses:3, indication:'constipation', color:'#3FB950', firstDoseTime:'10:00', doseTimes:['10:00','16:00','22:00'] }
 ];
 
-const NOTIF_COOLDOWN_MS = 20 * 60 * 1000; // 20 min between repeat alerts
-const NOTIF_ADVANCE_MIN = 15;             // alert 15 min before dose
+const NOTIF_COOLDOWN_MS = 20 * 60 * 1000;
+const NOTIF_ADVANCE_MIN = 15;
 
 // ── 2. STORAGE ───────────────────────────────────────────────
 const Storage = {
-  // ── Version keys — bump to force a one-time reset on all devices ──
   SCHEDULE_VERSION: '2026-12-20-v3',
   DB_VERSION:       '2026-12-20-v3',
+  uid: null, // set after auth
+
+  _key(base) { return this.uid ? `${base}_${this.uid}` : base; },
 
   getMeds() {
     try {
-      const stored = JSON.parse(localStorage.getItem('meds'));
-      if (!stored || localStorage.getItem('scheduleVersion') !== this.SCHEDULE_VERSION) {
+      const stored = JSON.parse(localStorage.getItem(this._key('meds')));
+      if (!stored || localStorage.getItem(this._key('scheduleVersion')) !== this.SCHEDULE_VERSION) {
         this.saveMeds(DEFAULT_MEDS);
-        localStorage.setItem('scheduleVersion', this.SCHEDULE_VERSION);
+        localStorage.setItem(this._key('scheduleVersion'), this.SCHEDULE_VERSION);
         return DEFAULT_MEDS;
       }
       return stored;
     }
     catch { return DEFAULT_MEDS; }
   },
-  saveMeds(meds) { localStorage.setItem('meds', JSON.stringify(meds)); },
+  saveMeds(meds) { localStorage.setItem(this._key('meds'), JSON.stringify(meds)); },
 
   getHistory() {
-    try { return JSON.parse(localStorage.getItem('doseHistory')) || []; }
+    try { return JSON.parse(localStorage.getItem(this._key('doseHistory'))) || []; }
     catch { return []; }
   },
-  saveHistory(h) { localStorage.setItem('doseHistory', JSON.stringify(h)); },
+  saveHistory(h) { localStorage.setItem(this._key('doseHistory'), JSON.stringify(h)); },
 
   addDose(record) {
     const h = this.getHistory();
@@ -45,36 +47,38 @@ const Storage = {
     this.saveHistory(h);
   },
 
-  // Called once on app init — fixes corrupt date fields from UTC bug
   migrateHistory() {
-    if (localStorage.getItem('dbVersion') === this.DB_VERSION) return;
+    if (localStorage.getItem(this._key('dbVersion')) === this.DB_VERSION) return;
     try {
       const history = this.getHistory();
       const fixed = history.map(r => {
-        // Always re-derive local date from takenAt — ignore whatever date field was stored
         const t = new Date(r.takenAt || r.scheduledTime);
         const localDate = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
         return { ...r, date: localDate };
       });
       this.saveHistory(fixed);
     } catch {}
-    localStorage.setItem('dbVersion', this.DB_VERSION);
+    localStorage.setItem(this._key('dbVersion'), this.DB_VERSION);
   },
 
-  getLastSync() { return localStorage.getItem('lastSync') || null; },
-  setLastSync(ts) { localStorage.setItem('lastSync', ts); },
+  getLastSync() { return localStorage.getItem(this._key('lastSync')) || null; },
+  setLastSync(ts) { localStorage.setItem(this._key('lastSync'), ts); },
 
-  // Notification sent log: { key: timestamp }
   getNotifLog() {
-    try { return JSON.parse(localStorage.getItem('notifLog')) || {}; }
+    try { return JSON.parse(localStorage.getItem(this._key('notifLog'))) || {}; }
     catch { return {}; }
   },
-  saveNotifLog(log) { localStorage.setItem('notifLog', JSON.stringify(log)); }
+  saveNotifLog(log) { localStorage.setItem(this._key('notifLog'), JSON.stringify(log)); },
+
+  clearForUser() {
+    if (!this.uid) return;
+    const keySuffixes = ['meds','doseHistory','scheduleVersion','dbVersion','lastSync','notifLog','fcmToken'];
+    keySuffixes.forEach(k => localStorage.removeItem(`${k}_${this.uid}`));
+  }
 };
 
 // ── 3. SCHEDULE ──────────────────────────────────────────────
 const Schedule = {
-  // Parse "HH:MM" into a Date object for today
   timeToDate(hhmm) {
     const [h, m] = hhmm.split(':').map(Number);
     const d = new Date();
@@ -82,14 +86,12 @@ const Schedule = {
     return d;
   },
 
-  // Build today's dose slots for one medication
   getDoseSlots(med) {
     const slots = [];
     const history  = Storage.getHistory();
     const todayStr = this.todayStr();
     const now      = new Date();
 
-    // Use explicit doseTimes array when available, otherwise derive from firstDoseTime + intervalHours
     const times = med.doseTimes ||
       Array.from({ length: med.maxDailyDoses }, (_, i) => {
         const d = this.timeToDate(med.firstDoseTime);
@@ -102,7 +104,6 @@ const Schedule = {
       const scheduled = new Date();
       scheduled.setHours(h, m, 0, 0);
 
-      // Due window ends at the next dose time (or midnight for the last dose)
       let windowEnd;
       if (i + 1 < times.length) {
         const [nh, nm] = times[i + 1].split(':').map(Number);
@@ -110,7 +111,7 @@ const Schedule = {
         windowEnd.setHours(nh, nm, 0, 0);
       } else {
         windowEnd = new Date();
-        windowEnd.setHours(23, 59, 59, 999); // end of today
+        windowEnd.setHours(23, 59, 59, 999);
       }
 
       const taken = history.find(r =>
@@ -151,14 +152,12 @@ const Schedule = {
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   },
 
-  // All slots for all meds, sorted by scheduled time
   getAllSlots() {
     const meds = Storage.getMeds();
     return meds.flatMap(m => this.getDoseSlots(m))
                .sort((a, b) => a.scheduledTime - b.scheduledTime);
   },
 
-  // Next untaken dose — recalculates fresh from current time
   getNextDue() {
     const now = new Date();
     return this.getAllSlots()
@@ -191,12 +190,23 @@ const UI = {
     this.startClock();
     this.showTab('home');
     this.checkSyncBanner();
+    this.bindSignOut();
   },
 
   bindNav() {
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.addEventListener('click', () => this.showTab(btn.dataset.tab));
     });
+  },
+
+  bindSignOut() {
+    const btn = document.getElementById('signout-btn');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        if (!confirm('Sign out?')) return;
+        Auth.signOut();
+      });
+    }
   },
 
   showTab(tab) {
@@ -218,6 +228,22 @@ const UI = {
     this.renderTab(this.currentTab);
   },
 
+  setPatientName(name, dob, sex) {
+    const sub = document.getElementById('patient-subtitle');
+    if (sub) {
+      sub.textContent = name || '';
+      sub.style.display = name ? 'block' : 'none';
+    }
+    // Populate the patient info display in Meds tab
+    const info = document.getElementById('patient-info-display');
+    if (info && name) {
+      let parts = [`👤 ${name}`];
+      if (dob) parts.push(dob);
+      if (sex) parts.push(sex);
+      info.textContent = parts.join(' · ');
+    }
+  },
+
   // ── HOME ──────────────────────────────────────────────────
   renderHome() {
     this.renderCountdown();
@@ -228,7 +254,6 @@ const UI = {
       return;
     }
 
-    // Group by med
     const byMed = {};
     slots.forEach(s => {
       if (!byMed[s.med.id]) byMed[s.med.id] = [];
@@ -248,7 +273,6 @@ const UI = {
         </div>`;
     }).join('');
 
-    // Bind confirm buttons
     container.querySelectorAll('.confirm-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const { medId, doseNum, scheduled } = btn.dataset;
@@ -256,7 +280,6 @@ const UI = {
       });
     });
 
-    // Bind skip buttons
     container.querySelectorAll('.skip-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const { medId, doseNum, scheduled } = btn.dataset;
@@ -347,7 +370,6 @@ const UI = {
     const med = Storage.getMeds().find(m => m.id === medId);
     if (!med) return;
     const now = new Date();
-    // Format current time as HH:MM for the time input default value
     const pad = n => String(n).padStart(2, '0');
     const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
@@ -382,15 +404,14 @@ const UI = {
     });
 
     overlay.querySelector('#modal-confirm').addEventListener('click', () => {
-      // Parse the (possibly edited) time input back into a Date for today
-      const timeVal = overlay.querySelector('#modal-time-input').value; // "HH:MM"
+      const timeVal = overlay.querySelector('#modal-time-input').value;
       let takenAt;
       if (timeVal) {
         const [h, m] = timeVal.split(':').map(Number);
         takenAt = new Date();
         takenAt.setHours(h, m, 0, 0);
       } else {
-        takenAt = new Date(); // fallback to now if input somehow empty
+        takenAt = new Date();
       }
       overlay.classList.remove('visible');
       setTimeout(() => overlay.remove(), 250);
@@ -435,7 +456,6 @@ const UI = {
     setTimeout(() => el.classList.remove('flash-green'), 1000);
   },
 
-  // ── TOAST ─────────────────────────────────────────────────
   showToast(msg) {
     const t = document.createElement('div');
     t.className = 'toast';
@@ -457,7 +477,6 @@ const UI = {
       ? `Last sync: ${new Date(lastSync).toLocaleString()}`
       : 'Never synced';
 
-    // Populate filter dropdown
     const meds = Storage.getMeds();
     if (filter) {
       const current = filter.value;
@@ -477,7 +496,6 @@ const UI = {
       return;
     }
 
-    // Group by date
     const byDate = {};
     history.forEach(r => {
       const d = r.date || (() => { const t = new Date(r.takenAt); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; })();
@@ -566,7 +584,6 @@ const UI = {
     list.querySelectorAll('.delete-btn').forEach(btn =>
       btn.addEventListener('click', () => this.deleteMed(btn.dataset.id)));
 
-    // Bind Add button
     const addBtn = document.getElementById('add-med-btn');
     if (addBtn && !addBtn._bound) {
       addBtn.addEventListener('click', () => this.openMedForm(null));
@@ -656,11 +673,7 @@ const UI = {
   checkSyncBanner() {
     const banner = document.getElementById('sync-banner');
     if (!banner) return;
-    if (window.FIREBASE_ENABLED) {
-      banner.style.display = 'none';
-    } else {
-      banner.style.display = 'flex';
-    }
+    banner.style.display = window.FIREBASE_ENABLED ? 'none' : 'flex';
   }
 };
 
@@ -680,7 +693,6 @@ const Notifs = {
     }
   },
 
-  // Called only on explicit user tap — required by browsers for permission prompt
   async requestAndEnable() {
     if (!('Notification' in window)) return;
     const result = await Notification.requestPermission();
@@ -708,7 +720,6 @@ const Notifs = {
       const btn = el.querySelector('#notif-allow-btn');
       if (btn) btn.style.display = 'none';
     } else {
-      // 'default' — not yet asked
       el.style.display = 'flex';
     }
   },
@@ -726,15 +737,14 @@ const Notifs = {
     try {
       const messaging = firebase.messaging();
       const token = await messaging.getToken({ vapidKey: window.FIREBASE_VAPID_KEY });
-      if (token) {
-        localStorage.setItem('fcmToken', token);
-        if (Firebase.db) {
-          await Firebase.db.collection('fcmTokens').doc('patient').set({
-            token,
-            updatedAt: new Date().toISOString(),
-            userAgent: navigator.userAgent
-          });
-        }
+      if (token && Firebase.db && Firebase.currentUser) {
+        const uid = Firebase.currentUser.uid;
+        localStorage.setItem(Storage._key('fcmToken'), token);
+        await Firebase.db.collection('users').doc(uid).collection('fcmTokens').doc('device').set({
+          token,
+          updatedAt: new Date().toISOString(),
+          userAgent: navigator.userAgent
+        });
         UI.showToast('✓ Push notifications enabled for this device');
       }
     } catch(e) { console.warn('FCM registration failed:', e); }
@@ -752,7 +762,6 @@ const Notifs = {
       const msUntil = s.scheduledTime - now;
       const advanceMs = NOTIF_ADVANCE_MIN * 60000;
 
-      // 15-min warning
       if (msUntil > 0 && msUntil <= advanceMs) {
         const key = `pre-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
         if (!log[key] || now - new Date(log[key]) > NOTIF_COOLDOWN_MS) {
@@ -764,7 +773,6 @@ const Notifs = {
         }
       }
 
-      // Due now
       if (s.status === 'due') {
         const key = `due-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
         if (!log[key] || now - new Date(log[key]) > NOTIF_COOLDOWN_MS) {
@@ -776,7 +784,6 @@ const Notifs = {
         }
       }
 
-      // Overdue (once)
       if (s.status === 'overdue') {
         const key = `ovr-${s.med.id}-${s.doseNumber}-${Schedule.todayStr()}`;
         if (!log[key]) {
@@ -811,7 +818,6 @@ const Notifs = {
         new Notification(title, { body, tag: key });
       }
     } catch(e) {
-      // Final fallback
       try { new Notification(title, { body, tag: key }); } catch {}
     }
   }
@@ -820,20 +826,35 @@ const Notifs = {
 // ── 6. FIREBASE SYNC ─────────────────────────────────────────
 const Firebase = {
   db: null,
+  currentUser: null,
 
-  init() {
-    if (!window.FIREBASE_ENABLED) return;
+  _userRef() {
+    if (!this.db || !this.currentUser) return null;
+    return this.db.collection('users').doc(this.currentUser.uid);
+  },
+
+  async getProfile() {
+    const ref = this._userRef();
+    if (!ref) return null;
     try {
-      firebase.initializeApp(window.FIREBASE_CONFIG);
-      this.db = firebase.firestore();
-      this.pull();
-    } catch(e) { console.warn('Firebase init failed:', e); }
+      const doc = await ref.collection('profile').doc('data').get();
+      return doc.exists ? doc.data() : null;
+    } catch(e) { console.warn('getProfile failed:', e); return null; }
+  },
+
+  async saveProfile(profile) {
+    const ref = this._userRef();
+    if (!ref) return;
+    try {
+      await ref.collection('profile').doc('data').set(profile);
+    } catch(e) { console.warn('saveProfile failed:', e); }
   },
 
   async push(record) {
-    if (!this.db) return;
+    const ref = this._userRef();
+    if (!ref) return;
     try {
-      await this.db.collection('doseHistory').doc(record.id).set(record);
+      await ref.collection('doseHistory').doc(record.id).set(record);
       Storage.setLastSync(new Date().toISOString());
       UI.renderHistory();
     } catch(e) { console.warn('Firebase push failed:', e); }
@@ -842,20 +863,19 @@ const Firebase = {
   pushDose(record) { this.push(record); },
 
   async pull() {
-    if (!this.db) return;
+    const ref = this._userRef();
+    if (!ref) return;
     try {
-      // Check if history was cleared — ignore records older than clearedAt
-      const metaDoc = await this.db.collection('meta').doc('history').get();
+      const metaDoc = await ref.collection('meta').doc('history').get();
       const clearedAt = metaDoc.exists ? (metaDoc.data().clearedAt || null) : null;
 
-      const snap = await this.db.collection('doseHistory').get();
+      const snap = await ref.collection('doseHistory').get();
       const remote = snap.docs.map(d => d.data());
       const local  = Storage.getHistory();
       const localIds = new Set(local.map(r => r.id));
       let added = 0;
       remote.forEach(r => {
         if (!r.id || localIds.has(r.id)) return;
-        // Skip records that predate the last clear
         if (clearedAt && r.takenAt && r.takenAt <= clearedAt) return;
         local.push(r);
         added++;
@@ -867,15 +887,15 @@ const Firebase = {
   },
 
   async syncAll() {
-    if (!this.db) {
+    const ref = this._userRef();
+    if (!ref) {
       UI.showToast('⚠ Firebase not configured');
       return;
     }
     UI.showToast('☁ Syncing…');
-    // Push local records to Firestore first, then pull any new ones from other devices
     const history = Storage.getHistory();
     for (const r of history) {
-      try { await this.db.collection('doseHistory').doc(r.id).set(r); }
+      try { await ref.collection('doseHistory').doc(r.id).set(r); }
       catch(e) { /* silent */ }
     }
     await this.pull();
@@ -885,26 +905,23 @@ const Firebase = {
   },
 
   async clearAll() {
-    // 1. Wipe localStorage immediately
     Storage.saveHistory([]);
-    localStorage.removeItem('dbVersion');
+    localStorage.removeItem(Storage._key('dbVersion'));
     UI.renderAll();
 
-    if (!this.db) {
+    const ref = this._userRef();
+    if (!ref) {
       UI.showToast('History cleared (local only)');
       return;
     }
 
     try {
       UI.showToast('🗑 Clearing cloud history…');
-
-      // 2. Write clearedAt tombstone FIRST
       const clearedAt = new Date().toISOString();
-      await this.db.collection('meta').doc('history').set({ clearedAt });
+      await ref.collection('meta').doc('history').set({ clearedAt });
       UI.showToast('🗑 Tombstone written, deleting records…');
 
-      // 3. Delete documents one by one (avoids batch limit issues)
-      const snap = await this.db.collection('doseHistory').get();
+      const snap = await ref.collection('doseHistory').get();
       UI.showToast(`🗑 Deleting ${snap.size} records…`);
       const deletes = snap.docs.map(doc => doc.ref.delete());
       await Promise.all(deletes);
@@ -918,31 +935,169 @@ const Firebase = {
   }
 };
 
+// ── 7. AUTH ──────────────────────────────────────────────────
+const Auth = {
+  showAuthScreen() {
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('auth-screen').style.display = 'flex';
+    document.getElementById('onboarding-screen').style.display = 'none';
+    this.showPanel('signin');
+  },
+
+  showOnboarding() {
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('auth-screen').style.display = 'none';
+    document.getElementById('onboarding-screen').style.display = 'flex';
+  },
+
+  hideAuthScreens() {
+    document.getElementById('auth-screen').style.display = 'none';
+    document.getElementById('onboarding-screen').style.display = 'none';
+    document.getElementById('app').style.display = 'flex';
+  },
+
+  showPanel(panel) {
+    document.getElementById('signin-panel').style.display = panel === 'signin' ? 'block' : 'none';
+    document.getElementById('signup-panel').style.display = panel === 'signup' ? 'block' : 'none';
+    this.clearError();
+  },
+
+  showError(msg) {
+    document.querySelectorAll('.auth-error').forEach(el => el.textContent = msg);
+  },
+
+  clearError() {
+    document.querySelectorAll('.auth-error').forEach(el => el.textContent = '');
+  },
+
+  async signIn(email, password) {
+    try {
+      await firebase.auth().signInWithEmailAndPassword(email, password);
+    } catch(e) {
+      this.showError(this._friendlyError(e));
+    }
+  },
+
+  async signUp(email, password, confirmPassword) {
+    if (password !== confirmPassword) {
+      this.showError('Passwords do not match');
+      return;
+    }
+    if (password.length < 6) {
+      this.showError('Password must be at least 6 characters');
+      return;
+    }
+    try {
+      await firebase.auth().createUserWithEmailAndPassword(email, password);
+    } catch(e) {
+      this.showError(this._friendlyError(e));
+    }
+  },
+
+  signOut() {
+    firebase.auth().signOut();
+  },
+
+  _friendlyError(e) {
+    const map = {
+      'auth/user-not-found': 'No account found with that email',
+      'auth/wrong-password': 'Incorrect password',
+      'auth/invalid-email': 'Invalid email address',
+      'auth/email-already-in-use': 'An account already exists with that email',
+      'auth/weak-password': 'Password must be at least 6 characters',
+      'auth/too-many-requests': 'Too many attempts — try again later',
+      'auth/invalid-credential': 'Invalid email or password'
+    };
+    return map[e.code] || e.message || 'Something went wrong';
+  },
+
+  bindAuthForms() {
+    // Sign in form
+    document.getElementById('signin-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const email    = document.getElementById('signin-email').value.trim();
+      const password = document.getElementById('signin-password').value;
+      const btn      = document.getElementById('signin-btn');
+      btn.disabled = true; btn.textContent = 'Signing in…';
+      await this.signIn(email, password);
+      btn.disabled = false; btn.textContent = 'Sign In';
+    });
+
+    // Sign up form
+    document.getElementById('signup-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const email    = document.getElementById('signup-email').value.trim();
+      const password = document.getElementById('signup-password').value;
+      const confirm  = document.getElementById('signup-confirm').value;
+      const btn      = document.getElementById('signup-btn');
+      btn.disabled = true; btn.textContent = 'Creating account…';
+      await this.signUp(email, password, confirm);
+      btn.disabled = false; btn.textContent = 'Create Account';
+    });
+
+    // Toggle links
+    document.getElementById('goto-signup').addEventListener('click', e => {
+      e.preventDefault(); this.showPanel('signup');
+    });
+    document.getElementById('goto-signin').addEventListener('click', e => {
+      e.preventDefault(); this.showPanel('signin');
+    });
+
+    // Onboarding form
+    document.getElementById('onboarding-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const name = document.getElementById('ob-name').value.trim();
+      const dob  = document.getElementById('ob-dob').value;
+      const sex  = document.getElementById('ob-sex').value;
+      if (!name) { document.getElementById('ob-error').textContent = 'Please enter the patient name'; return; }
+      const btn = document.getElementById('ob-btn');
+      btn.disabled = true; btn.textContent = 'Saving…';
+      const profile = { name, dob, sex, createdAt: new Date().toISOString() };
+      await Firebase.saveProfile(profile);
+      btn.disabled = false; btn.textContent = 'Save & Continue';
+      // Boot app
+      this.hideAuthScreens();
+      UI.setPatientName(name, dob, sex);
+      Storage.migrateHistory();
+      await Firebase.pull();
+      UI.init();
+      Notifs.init();
+    });
+  }
+};
+
 // ── BOOT ─────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-  // Bind sync button
+  if (!window.FIREBASE_ENABLED) {
+    // Fallback: run without auth
+    Storage.migrateHistory();
+    UI.init();
+    Notifs.init();
+    return;
+  }
+
+  firebase.initializeApp(window.FIREBASE_CONFIG);
+  Firebase.db = firebase.firestore();
+
+  Auth.bindAuthForms();
+
+  // Bind sync / clear / notif buttons
   const syncBtn = document.getElementById('sync-btn');
   if (syncBtn) syncBtn.addEventListener('click', () => Firebase.syncAll());
 
-  // Bind clear history button
   const clearBtn = document.getElementById('clear-history-btn');
   if (clearBtn) clearBtn.addEventListener('click', () => {
     if (!confirm('Clear all dose history from this device and cloud? This cannot be undone.')) return;
     Firebase.clearAll();
   });
 
-  // Bind notification permission request button — must be user gesture
   const notifBtn = document.getElementById('notif-allow-btn');
   if (notifBtn) notifBtn.addEventListener('click', () => Notifs.requestAndEnable());
 
-  // Show FCM banner if VAPID key is configured, and wire up button
   const fcmBanner = document.getElementById('fcm-banner');
   const fcmBtn    = document.getElementById('fcm-enable-btn');
   if (fcmBanner && window.FIREBASE_VAPID_KEY && !window.FIREBASE_VAPID_KEY.includes('YOUR_')) {
-    // Only show if not already registered
-    if (!localStorage.getItem('fcmToken')) {
-      fcmBanner.style.display = 'flex';
-    }
+    if (!localStorage.getItem('fcmToken')) fcmBanner.style.display = 'flex';
   }
   if (fcmBtn) {
     fcmBtn.addEventListener('click', async () => {
@@ -951,8 +1106,31 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  Storage.migrateHistory(); // fix UTC-wrong date fields from old records
-  UI.init();
-  Notifs.init();
-  Firebase.init();
+  // Auth state gate — entire app boots from here
+  firebase.auth().onAuthStateChanged(async user => {
+    if (!user) {
+      Auth.showAuthScreen();
+      return;
+    }
+
+    // Signed in
+    Firebase.currentUser = user;
+    Storage.uid = user.uid;
+
+    // Check for patient profile
+    const profile = await Firebase.getProfile();
+    if (!profile) {
+      Auth.showOnboarding();
+      return;
+    }
+
+    // Show app
+    Auth.hideAuthScreens();
+    UI.setPatientName(profile.name, profile.dob, profile.sex);
+
+    Storage.migrateHistory();
+    await Firebase.pull();
+    UI.init();
+    Notifs.init();
+  });
 });

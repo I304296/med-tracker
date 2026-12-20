@@ -4,7 +4,7 @@
 importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-messaging-compat.js');
 
-const CACHE = 'medtracker-v12';
+const CACHE = 'medtracker-v13';
 const APP_URL = 'https://i304296.github.io/med-tracker/';
 
 // Firebase config must be hardcoded here — SW has no access to window.*
