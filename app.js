@@ -15,15 +15,16 @@ const NOTIF_ADVANCE_MIN = 15;             // alert 15 min before dose
 
 // ── 2. STORAGE ───────────────────────────────────────────────
 const Storage = {
+  // ── Version keys — bump to force a one-time reset on all devices ──
+  SCHEDULE_VERSION: '2026-12-20-v3',
+  DB_VERSION:       '2026-12-20-v1',
+
   getMeds() {
     try {
       const stored = JSON.parse(localStorage.getItem('meds'));
-      if (!stored) return DEFAULT_MEDS;
-      // Force reset if schedule version doesn't match
-      const SCHEDULE_VERSION = '2026-12-20-v2';
-      if (localStorage.getItem('scheduleVersion') !== SCHEDULE_VERSION) {
+      if (!stored || localStorage.getItem('scheduleVersion') !== this.SCHEDULE_VERSION) {
         this.saveMeds(DEFAULT_MEDS);
-        localStorage.setItem('scheduleVersion', SCHEDULE_VERSION);
+        localStorage.setItem('scheduleVersion', this.SCHEDULE_VERSION);
         return DEFAULT_MEDS;
       }
       return stored;
@@ -42,6 +43,22 @@ const Storage = {
     const h = this.getHistory();
     h.push(record);
     this.saveHistory(h);
+  },
+
+  // Called once on app init — fixes corrupt date fields from UTC bug
+  migrateHistory() {
+    if (localStorage.getItem('dbVersion') === this.DB_VERSION) return;
+    try {
+      const history = this.getHistory();
+      const fixed = history.map(r => {
+        // Re-derive local date from takenAt timestamp
+        const t = new Date(r.takenAt);
+        const localDate = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+        return { ...r, date: localDate };
+      });
+      this.saveHistory(fixed);
+    } catch {}
+    localStorage.setItem('dbVersion', this.DB_VERSION);
   },
 
   getLastSync() { return localStorage.getItem('lastSync') || null; },
@@ -833,6 +850,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  Storage.migrateHistory(); // fix UTC-wrong date fields from old records
   UI.init();
   Notifs.init();
   Firebase.init();
