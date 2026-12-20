@@ -19,23 +19,14 @@ const Storage = {
     try {
       const stored = JSON.parse(localStorage.getItem('meds'));
       if (!stored) return DEFAULT_MEDS;
-      // If stored list still has tramadol (old defaults), reset to new defaults
-      if (stored.some(m => m.id === 'tramadol')) {
+      // Force reset if schedule version doesn't match
+      const SCHEDULE_VERSION = '2026-12-20-v2';
+      if (localStorage.getItem('scheduleVersion') !== SCHEDULE_VERSION) {
         this.saveMeds(DEFAULT_MEDS);
+        localStorage.setItem('scheduleVersion', SCHEDULE_VERSION);
         return DEFAULT_MEDS;
       }
-      // Back-fill doseTimes onto stored meds that predate this field
-      return stored.map(m => {
-        if (!m.doseTimes) {
-          const times = Array.from({ length: m.maxDailyDoses }, (_, i) => {
-            const [h, min] = m.firstDoseTime.split(':').map(Number);
-            const totalMin = h * 60 + min + i * m.intervalHours * 60;
-            return `${String(Math.floor(totalMin/60)%24).padStart(2,'0')}:${String(totalMin%60).padStart(2,'0')}`;
-          });
-          return { ...m, doseTimes: times };
-        }
-        return m;
-      });
+      return stored;
     }
     catch { return DEFAULT_MEDS; }
   },
