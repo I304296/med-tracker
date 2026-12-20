@@ -128,7 +128,8 @@ const Schedule = {
   },
 
   todayStr() {
-    return new Date().toISOString().slice(0, 10);
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   },
 
   // All slots for all meds, sorted by scheduled time
@@ -426,15 +427,15 @@ const UI = {
     // Group by date
     const byDate = {};
     history.forEach(r => {
-      const d = r.date || r.takenAt.slice(0,10);
+      const d = r.date || (() => { const t = new Date(r.takenAt); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; })();
       if (!byDate[d]) byDate[d] = [];
       byDate[d].push(r);
     });
 
     container.innerHTML = Object.entries(byDate).map(([date, records]) => {
       const label = date === Schedule.todayStr() ? 'Today' :
-                    date === new Date(Date.now()-86400000).toISOString().slice(0,10) ? 'Yesterday' :
-                    new Date(date).toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'});
+                    date === (() => { const y = new Date(); y.setDate(y.getDate()-1); return `${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,'0')}-${String(y.getDate()).padStart(2,'0')}`; })() ? 'Yesterday' :
+                    new Date(date + 'T12:00:00').toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'});
       return `
         <div class="history-group">
           <div class="history-date">${label}</div>
