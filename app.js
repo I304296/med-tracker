@@ -898,23 +898,22 @@ const Firebase = {
     try {
       UI.showToast('🗑 Clearing cloud history…');
 
-      // 2. Write clearedAt tombstone FIRST — pull() will respect this timestamp
+      // 2. Write clearedAt tombstone FIRST
       const clearedAt = new Date().toISOString();
       await this.db.collection('meta').doc('history').set({ clearedAt });
+      UI.showToast('🗑 Tombstone written, deleting records…');
 
-      // 3. Delete all doseHistory documents
+      // 3. Delete documents one by one (avoids batch limit issues)
       const snap = await this.db.collection('doseHistory').get();
-      if (!snap.empty) {
-        const batch = this.db.batch();
-        snap.docs.forEach(doc => batch.delete(doc.ref));
-        await batch.commit();
-      }
+      UI.showToast(`🗑 Deleting ${snap.size} records…`);
+      const deletes = snap.docs.map(doc => doc.ref.delete());
+      await Promise.all(deletes);
 
       Storage.setLastSync(clearedAt);
-      UI.showToast('✓ History cleared from device and cloud');
+      UI.showToast(`✓ Cleared ${snap.size} records from cloud`);
     } catch(e) {
       console.warn('Firebase clear failed:', e);
-      UI.showToast('✓ Local history cleared (cloud sync failed)');
+      UI.showToast(`⚠ Clear failed: ${e.message}`);
     }
   }
 };
