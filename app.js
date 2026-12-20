@@ -17,7 +17,7 @@ const NOTIF_ADVANCE_MIN = 15;             // alert 15 min before dose
 const Storage = {
   // ── Version keys — bump to force a one-time reset on all devices ──
   SCHEDULE_VERSION: '2026-12-20-v3',
-  DB_VERSION:       '2026-12-20-v1',
+  DB_VERSION:       '2026-12-20-v3',
 
   getMeds() {
     try {
@@ -51,8 +51,8 @@ const Storage = {
     try {
       const history = this.getHistory();
       const fixed = history.map(r => {
-        // Re-derive local date from takenAt timestamp
-        const t = new Date(r.takenAt);
+        // Always re-derive local date from takenAt — ignore whatever date field was stored
+        const t = new Date(r.takenAt || r.scheduledTime);
         const localDate = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
         return { ...r, date: localDate };
       });
@@ -310,16 +310,17 @@ const UI = {
   renderCountdown() {
     const el = document.getElementById('countdown');
     const next = Schedule.getNextDue();
+    const todayLabel = Schedule.todayStr();
     if (!next) {
-      el.textContent = 'All doses complete for today ✓';
+      el.innerHTML = `All doses complete for today ✓ <small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
       return;
     }
     const now = new Date();
     if (next.status === 'due') {
-      el.innerHTML = `<span class="cd-label">Due now:</span> <strong>${next.med.brand}</strong> ${next.med.dosage}`;
+      el.innerHTML = `<span class="cd-label">Due now:</span> <strong>${next.med.brand}</strong> ${next.med.dosage}<small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
     } else {
       const ms = next.scheduledTime - now;
-      el.innerHTML = `<span class="cd-label">Next dose in</span> <strong>${Schedule.formatCountdown(ms)}</strong> — ${next.med.brand} ${next.med.dosage}`;
+      el.innerHTML = `<span class="cd-label">Next dose in</span> <strong>${Schedule.formatCountdown(ms)}</strong> — ${next.med.brand} ${next.med.dosage}<small style="color:var(--muted);font-size:0.72rem;display:block;margin-top:4px">${todayLabel}</small>`;
     }
   },
 
