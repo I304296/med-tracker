@@ -202,13 +202,17 @@ const UI = {
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     document.getElementById(`panel-${tab}`).classList.add('active');
     document.querySelector(`.nav-btn[data-tab="${tab}"]`).classList.add('active');
-    this.renderAll();
+    this.renderTab(tab);
+  },
+
+  renderTab(tab) {
+    if (tab === 'home')    this.renderHome();
+    if (tab === 'history') this.renderHistory();
+    if (tab === 'meds')    this.renderMeds();
   },
 
   renderAll() {
-    this.renderHome();
-    this.renderHistory();
-    this.renderMeds();
+    this.renderTab(this.currentTab);
   },
 
   // ── HOME ──────────────────────────────────────────────────
@@ -868,6 +872,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // Bind sync button
   const syncBtn = document.getElementById('sync-btn');
   if (syncBtn) syncBtn.addEventListener('click', () => Firebase.syncAll());
+
+  // Bind clear history button
+  const clearBtn = document.getElementById('clear-history-btn');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    if (!confirm('Clear all dose history? This cannot be undone.')) return;
+    Storage.saveHistory([]);
+    localStorage.removeItem('dbVersion'); // allow re-migration if needed
+    UI.renderAll();
+    UI.showToast('History cleared');
+  });
 
   // Bind notification permission request button — must be user gesture
   const notifBtn = document.getElementById('notif-allow-btn');

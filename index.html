@@ -784,6 +784,19 @@ html, body {
   box-shadow: 0 2px 6px rgba(59,130,246,0.3);
 }
 
+#clear-history-btn {
+  padding: 10px 14px;
+  background: var(--surface2);
+  color: var(--red);
+  border: 1.5px solid #FECACA;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  font-family: 'Nunito', sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 #last-sync {
   font-size: 0.78rem;
   color: var(--muted);
@@ -1070,6 +1083,7 @@ html, body {
     <div class="history-toolbar">
       <select id="history-filter"></select>
       <button id="sync-btn">☁ Back Up</button>
+      <button id="clear-history-btn">🗑 Clear</button>
     </div>
     <div id="last-sync"></div>
     <div id="history-list"></div>
