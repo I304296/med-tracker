@@ -282,10 +282,10 @@ const UI = {
     const actionBtns = isDue
       ? `<div class="slot-actions">
            <button class="confirm-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
-             ✓ Confirm Taken
+             ✓ Taken
            </button>
            <button class="skip-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
-             — Skip
+             — Skipped
            </button>
          </div>`
       : '';
