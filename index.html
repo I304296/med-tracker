@@ -480,10 +480,15 @@ html, body {
 }
 .flash-green { animation: flash-green-anim 0.9s ease-out forwards; }
 
-/* ── Confirm button ──────────────────────────────────────── */
-.confirm-btn {
-  width: 100%;
+/* ── Confirm + Skip buttons ──────────────────────────────── */
+.slot-actions {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.confirm-btn {
   height: 54px;
   background: var(--green);
   color: white;
@@ -501,11 +506,32 @@ html, body {
   gap: 6px;
 }
 
+.skip-btn {
+  height: 54px;
+  background: var(--surface2);
+  color: var(--muted);
+  font-family: 'Nunito', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .confirm-btn::before { content: '✓'; font-size: 1.1rem; }
 .confirm-btn.overdue-btn { background: var(--red); box-shadow: 0 2px 8px rgba(239,68,68,0.35); }
 .confirm-btn.due-btn { background: var(--amber); box-shadow: 0 2px 8px rgba(245,158,11,0.35); color: white; }
-
 .confirm-btn:active { opacity: 0.85; transform: scale(0.98); }
+.skip-btn:active { opacity: 0.75; }
+
+/* Skipped slot */
+.slot-skipped { opacity: 0.6; }
+.skipped-time { color: var(--muted) !important; font-style: italic; }
+.badge-skipped { background: var(--surface2); color: var(--muted); border: 1.5px solid var(--border); }
+
 
 /* ── Modal ───────────────────────────────────────────────── */
 .modal-overlay {

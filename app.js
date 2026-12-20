@@ -120,7 +120,9 @@ const Schedule = {
       );
 
       let status;
-      if (taken) {
+      if (taken && taken.skipped) {
+        status = 'skipped';
+      } else if (taken) {
         status = 'taken';
       } else if (now >= scheduled && now < windowEnd) {
         status = 'due';
@@ -246,12 +248,23 @@ const UI = {
         this.showConfirmModal(medId, parseInt(doseNum), scheduled);
       });
     });
+
+    // Bind skip buttons
+    container.querySelectorAll('.skip-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const { medId, doseNum, scheduled } = btn.dataset;
+        const med = Storage.getMeds().find(m => m.id === medId);
+        if (!med) return;
+        this.recordDose(med, parseInt(doseNum), new Date(scheduled), null, true);
+      });
+    });
   },
 
   renderSlot(s) {
     const timeStr = Schedule.formatTime(s.scheduledTime);
     const statusMap = {
       taken:    { label: '✓ Taken',    cls: 'badge-taken' },
+      skipped:  { label: '— Skipped',  cls: 'badge-skipped' },
       due:      { label: '🔔 Due Now', cls: 'badge-due' },
       upcoming: { label: '🕐 Upcoming', cls: 'badge-upcoming' },
       overdue:  { label: '⚠ Overdue',  cls: 'badge-overdue' },
@@ -262,16 +275,23 @@ const UI = {
 
     const takenLine = s.takenAt
       ? `<div class="taken-time">Taken at ${new Date(s.takenAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</div>`
+      : s.status === 'skipped'
+      ? `<div class="taken-time skipped-time">Skipped</div>`
       : '';
 
-    const confirmBtn = isDue
-      ? `<button class="confirm-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
-           CONFIRM TAKEN
-         </button>`
+    const actionBtns = isDue
+      ? `<div class="slot-actions">
+           <button class="confirm-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
+             ✓ Confirm Taken
+           </button>
+           <button class="skip-btn" data-med-id="${s.med.id}" data-dose-num="${s.doseNumber}" data-scheduled="${s.scheduledTime.toISOString()}">
+             — Skip
+           </button>
+         </div>`
       : '';
 
     return `
-      <div class="dose-slot ${isDue ? 'slot-due' : ''} ${s.status === 'taken' ? 'slot-taken' : ''} ${s.isNextDay ? 'slot-nextday' : ''}"
+      <div class="dose-slot ${isDue ? 'slot-due' : ''} ${s.status === 'taken' ? 'slot-taken' : ''} ${s.status === 'skipped' ? 'slot-skipped' : ''} ${s.isNextDay ? 'slot-nextday' : ''}"
            id="slot-${s.med.id}-${s.doseNumber}">
         <div class="slot-row">
           <span class="slot-time">${timeStr}</span>
@@ -279,7 +299,7 @@ const UI = {
           <span class="badge ${cls}">${label}</span>
         </div>
         ${takenLine}
-        ${confirmBtn}
+        ${actionBtns}
       </div>`;
   },
 
@@ -371,7 +391,7 @@ const UI = {
     });
   },
 
-  recordDose(med, doseNum, scheduledTime, takenAt) {
+  recordDose(med, doseNum, scheduledTime, takenAt, skipped = false) {
     const record = {
       id:            `${med.id}-${Schedule.todayStr()}-${doseNum}-${Date.now()}`,
       medId:         med.id,
@@ -381,14 +401,19 @@ const UI = {
       quantity:      med.quantity,
       doseNumber:    doseNum,
       scheduledTime: scheduledTime.toISOString(),
-      takenAt:       takenAt.toISOString(),
+      takenAt:       takenAt ? takenAt.toISOString() : null,
+      skipped:       skipped,
       date:          Schedule.todayStr()
     };
 
     Storage.addDose(record);
     this.flashCard(med.id, doseNum);
     this.renderAll();
-    this.showToast(`✓ ${med.brand} recorded at ${takenAt.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`);
+    if (skipped) {
+      this.showToast(`— ${med.brand} dose ${doseNum} skipped`);
+    } else {
+      this.showToast(`✓ ${med.brand} recorded at ${takenAt.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`);
+    }
     Firebase.pushDose(record);
   },
 
@@ -457,15 +482,29 @@ const UI = {
         <div class="history-group">
           <div class="history-date">${label}</div>
           ${records.map(r => {
-            const sched  = new Date(r.scheduledTime);
-            const taken  = new Date(r.takenAt);
-            const diffMs = taken - sched;
+            const sched = new Date(r.scheduledTime);
+            const med   = meds.find(m => m.id === r.medId);
+            const color = med ? med.color : '#8B949E';
+            const skippedColor = '#CBD5E0';
+            if (r.skipped) {
+              return `
+                <div class="history-entry" style="border-left:3px solid ${skippedColor}; opacity:0.65;">
+                  <div class="he-row">
+                    <span class="he-name">${r.medBrand || r.medName}</span>
+                    <span class="he-dosage">${r.dosage}</span>
+                  </div>
+                  <div class="he-row he-times">
+                    <span>Scheduled: ${sched.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>
+                    <span class="he-diff" style="background:#F1F5F9;color:#94A3B8;">— Skipped</span>
+                  </div>
+                </div>`;
+            }
+            const taken   = new Date(r.takenAt);
+            const diffMs  = taken - sched;
             const diffMin = Math.round(diffMs / 60000);
             const diffStr = diffMin === 0 ? 'on time'
               : diffMin > 0 ? `${diffMin} min late`
               : `${Math.abs(diffMin)} min early`;
-            const med = meds.find(m => m.id === r.medId);
-            const color = med ? med.color : '#8B949E';
             return `
               <div class="history-entry" style="border-left:3px solid ${color}">
                 <div class="he-row">
